@@ -367,6 +367,28 @@ app.get('/api/bootstrap', requireUser, (req, res) => {
   res.json({ products: getProducts(), lists: getLists(req.user.id), invoices: getReceipts(req.user.id) });
 });
 
+app.post('/api/stores/nearby', requireUser, (req, res) => {
+  const coordinates = parseCoordinates(req.body.location);
+  const radiusMeters = Math.min(5000, Math.max(100, Number(req.body.radiusMeters) || 1000));
+  if (!coordinates) return res.status(400).json({ error: 'Localização inválida.' });
+
+  const latitudePadding = radiusMeters / 111000;
+  const longitudePadding = Math.min(180, radiusMeters / (111000 * Math.max(0.01, Math.cos(coordinates.latitude * Math.PI / 180))));
+  const candidates = db.prepare(`SELECT id, name, latitude, longitude FROM stores
+    WHERE latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?`)
+    .all(
+      Math.max(-90, coordinates.latitude - latitudePadding),
+      Math.min(90, coordinates.latitude + latitudePadding),
+      Math.max(-180, coordinates.longitude - longitudePadding),
+      Math.min(180, coordinates.longitude + longitudePadding)
+    );
+  const stores = candidates
+    .map((store) => ({ id: store.id, name: store.name, distanceMeters: Math.round(distanceInMeters(coordinates, store)) }))
+    .filter((store) => store.distanceMeters <= radiusMeters)
+    .sort((a, b) => a.distanceMeters - b.distanceMeters || a.name.localeCompare(b.name, 'pt-BR'));
+  res.json({ radiusMeters, stores });
+});
+
 app.delete('/api/account/records', requireUser, (req, res) => {
   const clearUserRecords = db.transaction((userId) => {
     const lists = db.prepare('DELETE FROM shopping_lists WHERE user_id = ?').run(userId).changes;

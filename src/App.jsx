@@ -1,13 +1,12 @@
-import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import {
   ScanBarcode, QrCode, ShoppingCart, FileText, History, Sparkles,
   TrendingDown, TrendingUp, CheckCircle2, AlertTriangle, Plus, Minus,
   Trash2, Search, Store, Receipt, Check, X, ArrowRight, ChevronDown,
-  ChevronUp, Info, Barcode, Zap, Tag
+  ChevronUp, Info, Barcode, Zap, Tag, LocateFixed
 } from 'lucide-react';
 import {
-  INITIAL_PRODUCTS_DB,
-  BARCODE_SIMULATIONS
+  INITIAL_PRODUCTS_DB
 } from './data/mockData.js';
 import { analyzeProductPrice } from './domain/pricing.js';
 import { formatBRL } from './utils/formatCurrency.js';
@@ -27,6 +26,7 @@ function getCurrentCoordinates() {
 }
 
 export default function App() {
+  const storeDialogRef = useRef(null);
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [authMode, setAuthMode] = useState('login');
@@ -44,12 +44,16 @@ export default function App() {
   const [notes, setNotes] = useState([]);
 
   // Estado do Carrinho Atual
-  const [currentStore, setCurrentStore] = useState('Assaí Atacadista');
+  const [currentStore, setCurrentStore] = useState('');
+  const [storeLocation, setStoreLocation] = useState(null);
+  const [nearbyStores, setNearbyStores] = useState([]);
+  const [isStorePickerOpen, setIsStorePickerOpen] = useState(false);
+  const [isLocatingStore, setIsLocatingStore] = useState(false);
+  const [newStoreName, setNewStoreName] = useState('');
   const [cart, setCart] = useState([]);
 
   // Estado do Scanner & Análise
   const [scanMode, setScanMode] = useState('barcode'); // 'barcode' | 'qrcode'
-  const [isScanningAnim, setIsScanningAnim] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [customPriceInput, setCustomPriceInput] = useState('');
   const [selectedProduct, setSelectedProduct] = useState(null);
@@ -93,6 +97,35 @@ export default function App() {
       setToast(null);
     }, 3200);
   };
+
+  useEffect(() => {
+    if (!isStorePickerOpen) return undefined;
+    const dialog = storeDialogRef.current;
+    const focusableSelector = 'button:not([disabled]), input:not([disabled])';
+    const focusable = () => Array.from(dialog?.querySelectorAll(focusableSelector) || []);
+    focusable()[0]?.focus();
+
+    const keepFocusInDialog = (event) => {
+      if (event.key === 'Escape') {
+        setIsStorePickerOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const elements = focusable();
+      if (!elements.length) return;
+      const first = elements[0];
+      const last = elements[elements.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', keepFocusInDialog);
+    return () => document.removeEventListener('keydown', keepFocusInDialog);
+  }, [isStorePickerOpen]);
 
   const loadUserData = async (authenticatedUser) => {
     const data = await api.get('/api/bootstrap');
@@ -320,10 +353,15 @@ export default function App() {
 
   const handleConfirmScannedPrice = async () => {
     if (!selectedProduct || !newScannedProductName.trim() || scannedPrice <= 0) return;
+    if (!currentStore) {
+      setIsStorePickerOpen(true);
+      showToast('Defina o mercado antes de salvar o preço.', 'error');
+      return;
+    }
 
     setIsSavingScan(true);
     try {
-      const location = await getCurrentCoordinates();
+      const location = storeLocation || await getCurrentCoordinates();
       const { product } = await api.post('/api/scans/barcode', {
         ean: selectedProduct.ean,
         name: newScannedProductName.trim(),
@@ -347,22 +385,44 @@ export default function App() {
     }
   };
 
-  const triggerSimulateBarcode = (sim) => {
-    setBarcodeCameraOpen(false);
-    setIsScanningAnim(true);
-    setNfcePreview(null);
-    setTimeout(() => {
-      setIsScanningAnim(false);
-      const prod = productsDB.find((p) => p.ean === sim.ean);
-      if (prod) {
-        setAwaitingShelfPrice(false);
-        setScannedPrice(sim.currentPrice);
-        setCustomPriceInput(sim.currentPrice.toFixed(2));
-        setCurrentStore(sim.store);
-        setSelectedProduct(prod);
-        showToast(`Simulação: ${prod.name}. Confirme o preço para salvá-lo.`, 'info');
+  const findNearbyStores = async () => {
+    setIsLocatingStore(true);
+    try {
+      const location = await getCurrentCoordinates();
+      if (!location) {
+        showToast('Não foi possível obter sua localização. Informe o mercado manualmente.', 'error');
+        return;
       }
-    }, 550);
+      setStoreLocation(location);
+      const { stores } = await api.post('/api/stores/nearby', { location, radiusMeters: 1000 });
+      setNearbyStores(stores);
+      if (stores.length === 1 && stores[0].distanceMeters <= 300) {
+        setCurrentStore(stores[0].name);
+        setIsStorePickerOpen(false);
+        showToast(`Mercado identificado: ${stores[0].name}.`, 'success');
+      } else {
+        setIsStorePickerOpen(true);
+        showToast(stores.length ? 'Escolha a filial mais próxima.' : 'Nenhuma filial conhecida neste local. Informe o nome do mercado.', 'info');
+      }
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      setIsLocatingStore(false);
+    }
+  };
+
+  const chooseStore = (storeName) => {
+    setCurrentStore(storeName);
+    setNewStoreName('');
+    setIsStorePickerOpen(false);
+    showToast(`Mercado selecionado: ${storeName}.`, 'success');
+  };
+
+  const saveManualStore = (event) => {
+    event.preventDefault();
+    const storeName = newStoreName.trim().slice(0, 120);
+    if (!storeName) return;
+    chooseStore(storeName);
   };
 
   const handleImportNFCe = async () => {
@@ -490,6 +550,11 @@ export default function App() {
 
   const handleFinishPurchase = async () => {
     if (cart.length === 0) return;
+    if (!currentStore) {
+      setIsStorePickerOpen(true);
+      showToast('Defina o mercado antes de finalizar a compra.', 'error');
+      return;
+    }
 
     const today = new Date().toISOString().split('T')[0];
     const newInvoice = {
@@ -504,6 +569,7 @@ export default function App() {
     try {
       await api.post('/api/receipts/checkout', {
         ...newInvoice,
+        location: storeLocation || await getCurrentCoordinates(),
         items: cart.map((item) => ({ ...item, qty: item.qty }))
       });
       const data = await api.get('/api/bootstrap');
@@ -861,12 +927,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex justify-center font-sans">
+      <a className="skip-link" href="#main-content">Pular para o conteúdo principal</a>
       {/* Container Mobile-First Elegante */}
-      <div className="w-full max-w-md bg-slate-50 min-h-screen shadow-2xl flex flex-col relative border-x border-slate-200">
+      <div className="w-full max-w-md sm:max-w-3xl lg:max-w-5xl xl:max-w-6xl bg-slate-50 min-h-screen shadow-2xl flex flex-col relative border-x border-slate-200">
 
         {/* TOAST NOTIFICATION */}
         {toast && (
-          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm animate-bounce">
+          <div role={toast.type === 'error' ? 'alert' : 'status'} aria-live={toast.type === 'error' ? 'assertive' : 'polite'} className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm animate-bounce">
             <div
               className={`px-4 py-3 rounded-2xl shadow-lg flex items-center gap-3 text-sm font-medium border ${
                 toast.type === 'success'
@@ -881,8 +948,8 @@ export default function App() {
         )}
 
         {/* HEADER SUPERIOR */}
-        <header className="bg-slate-900 text-white px-4 pt-4 pb-3 sticky top-0 z-30 shadow-md">
-          <div className="flex items-center justify-between">
+        <header className="bg-slate-900 text-white px-4 sm:px-6 lg:px-8 pt-4 pb-3 sticky top-0 z-30 shadow-md">
+          <div className="flex flex-wrap items-center justify-between gap-y-2">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center shadow-inner">
                 <ScanBarcode className="w-5 h-5 text-slate-950 stroke-[2.5]" />
@@ -894,26 +961,24 @@ export default function App() {
                     IA
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-400">Notas & Comparador Inteligente</p>
+                <p className="app-tagline text-[11px] text-slate-400">Notas & Comparador Inteligente</p>
               </div>
             </div>
 
             {/* Seletor de Mercado Atual */}
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-700">
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() => setIsStorePickerOpen(true)}
+                aria-label="Selecionar mercado atual"
+                aria-haspopup="dialog"
+                aria-expanded={isStorePickerOpen}
+                className="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-700 hover:bg-slate-700 transition max-w-[145px]"
+              >
                 <Store className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <select
-                  value={currentStore}
-                  onChange={(e) => setCurrentStore(e.target.value)}
-                  aria-label="Selecionar supermercado atual"
-                  className="bg-transparent text-xs font-medium text-slate-100 focus:outline-none cursor-pointer max-w-[115px] truncate"
-                >
-                  <option value="Assaí Atacadista" className="bg-slate-900">Assaí Atacadista</option>
-                  <option value="Atacadão" className="bg-slate-900">Atacadão</option>
-                  <option value="Carrefour" className="bg-slate-900">Carrefour</option>
-                  <option value="Pão de Açúcar" className="bg-slate-900">Pão de Açúcar</option>
-                </select>
-              </div>
+                <span className="text-xs font-medium text-slate-100 truncate">{currentStore || 'Definir mercado'}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </button>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -926,17 +991,77 @@ export default function App() {
           </div>
         </header>
 
+        {isStorePickerOpen && (
+          <div className="fixed inset-0 z-40 bg-slate-950/55 flex items-end sm:items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="store-picker-title">
+            <section ref={storeDialogRef} className="w-full max-w-md sm:max-w-xl rounded-3xl bg-white p-5 sm:p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="store-picker-title" className="font-bold text-slate-900">Onde você está comprando?</h2>
+                  <p className="mt-1 text-xs text-slate-500">Use a localização para sugerir filiais já registradas ou informe um novo mercado.</p>
+                </div>
+                <button type="button" onClick={() => setIsStorePickerOpen(false)} className="p-1 text-slate-400 hover:text-slate-700" aria-label="Fechar seletor de mercado">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={findNearbyStores}
+                disabled={isLocatingStore}
+                className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-60 transition"
+              >
+                <LocateFixed className="inline w-4 h-4 mr-1.5" />
+                {isLocatingStore ? 'Localizando...' : 'Usar minha localização'}
+              </button>
+
+              {nearbyStores.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Filiais próximas</p>
+                  {nearbyStores.map((store) => (
+                    <button
+                      key={store.id}
+                      type="button"
+                      onClick={() => chooseStore(store.name)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-left hover:border-emerald-400 hover:bg-emerald-50 transition"
+                    >
+                      <span className="block text-sm font-semibold text-slate-900">{store.name}</span>
+                      <span className="text-xs text-slate-500">{store.distanceMeters < 1000 ? `${store.distanceMeters} m de distância` : `${(store.distanceMeters / 1000).toFixed(1)} km de distância`}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <form onSubmit={saveManualStore} className="border-t border-slate-100 pt-4 space-y-2">
+                <label className="block text-xs font-semibold text-slate-700" htmlFor="new-store-name">Nome do mercado</label>
+                <div className="flex gap-2">
+                  <input
+                    id="new-store-name"
+                    value={newStoreName}
+                    onChange={(event) => setNewStoreName(event.target.value)}
+                    maxLength={120}
+                    placeholder="Ex.: Mercado do Bairro"
+                    className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button type="submit" className="rounded-xl bg-slate-900 px-3 text-sm font-bold text-white hover:bg-slate-700">Usar</button>
+                </div>
+                <p className="text-[11px] text-slate-500">A filial será vinculada a esta localização quando você salvar um preço ou uma compra.</p>
+              </form>
+            </section>
+          </div>
+        )}
+
         {/* CONTEÚDO PRINCIPAL */}
-        <main className="flex-1 overflow-y-auto pb-24 px-4 pt-4 space-y-4">
+        <main id="main-content" tabIndex="-1" className="flex-1 overflow-y-auto pb-24 md:pb-28 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-4">
 
           {/* ================================================================ */}
           {/* ABA 1: SCANNER INTELIGENTE & ANÁLISE DE PREÇOS                   */}
           {/* ================================================================ */}
           {activeTab === 'scanner' && (
-            <div className="space-y-4">
+            <div className="scanner-layout space-y-4 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0">
               {/* Seletor Modo Scanner: Código de Barras vs QR Code NFC-e */}
-              <div className="grid grid-cols-2 gap-2 bg-slate-200/80 p-1 rounded-2xl">
+              <div className="grid grid-cols-2 gap-2 bg-slate-200/80 p-1 rounded-2xl lg:col-span-2" role="group" aria-label="Modo de leitura">
                 <button
+                  type="button"
                   onClick={() => {
                     setScanMode('barcode');
                     setNfcePreview(null);
@@ -946,11 +1071,13 @@ export default function App() {
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
+                  aria-pressed={scanMode === 'barcode'}
                 >
                   <ScanBarcode className="w-4 h-4 text-emerald-600" />
                   Produto (EAN)
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setBarcodeCameraOpen(false);
                     setScanMode('qrcode');
@@ -960,17 +1087,18 @@ export default function App() {
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
+                  aria-pressed={scanMode === 'qrcode'}
                 >
                   <QrCode className="w-4 h-4 text-emerald-600" />
                   Nota Fiscal (QR)
                 </button>
               </div>
 
-              {/* Leitor de código e área de demonstração */}
-              <div className="relative bg-slate-900 rounded-3xl p-4 text-white overflow-hidden shadow-lg border border-slate-800">
+              {/* Leitor de código */}
+              <div className="relative bg-slate-900 rounded-3xl p-4 sm:p-5 text-white overflow-hidden shadow-lg border border-slate-800">
                 <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
                   <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
                     {scanMode === 'barcode' ? 'Leitor de código de barras' : 'Leitor NFC-e'}
                   </span>
                   <span>{scanMode === 'barcode' ? 'Aponte para o código de barras' : 'Aponte para o QR Code da NFC-e'}</span>
@@ -1015,7 +1143,7 @@ export default function App() {
                 </div>
 
                 {/* Área do Retículo de Leitura */}
-                <div className="relative h-36 rounded-2xl bg-slate-950/90 border border-slate-700/80 flex flex-col items-center justify-center overflow-hidden">
+                <div className="relative h-36 rounded-2xl bg-slate-950/90 border border-slate-700/80 flex flex-col items-center justify-center overflow-hidden" aria-hidden="true">
                   {/* Cantos do Scanner */}
                   <div className="absolute top-3 left-3 w-5 h-5 border-t-2 border-l-2 border-emerald-400 rounded-tl-md" />
                   <div className="absolute top-3 right-3 w-5 h-5 border-t-2 border-r-2 border-emerald-400 rounded-tr-md" />
@@ -1024,16 +1152,14 @@ export default function App() {
 
                   {/* Linha laser animada */}
                   <div
-                    className={`w-4/5 h-0.5 bg-emerald-400 shadow-[0_0_12px_#10b981] transition-all duration-500 ${
-                      isScanningAnim ? 'scale-x-110 bg-amber-400 shadow-[0_0_16px_#fbbf24]' : 'animate-pulse'
-                    }`}
+                    className="w-4/5 h-0.5 bg-emerald-400 shadow-[0_0_12px_#10b981] animate-pulse"
                   />
 
                   {scanMode === 'barcode' ? (
                     <div className="mt-3 text-center">
                       <Barcode className="w-10 h-10 text-slate-500 mx-auto mb-1" />
                       <p className="text-[11px] text-slate-400">
-                        {isScanningAnim ? 'Lendo código de barras...' : 'Use a câmera ou os exemplos de demonstração abaixo'}
+                        Abra a câmera para ler o código de barras do produto
                       </p>
                     </div>
                   ) : (
@@ -1057,43 +1183,22 @@ export default function App() {
                   </label>
                 )}
 
-                {/* Botões Rápidos de Simulação de Código de Barras */}
-                {scanMode === 'barcode' && (
-                  <div className="mt-3">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">
-                      Simular Leitura Rápida na Gôndola:
-                    </p>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {BARCODE_SIMULATIONS.map((sim) => (
-                        <button
-                          key={sim.ean}
-                          onClick={() => triggerSimulateBarcode(sim)}
-                          className="text-left bg-slate-800/90 hover:bg-slate-800 border border-slate-700/80 rounded-xl p-2 transition active:scale-98"
-                        >
-                          <div className="text-xs font-semibold text-slate-100 truncate">{sim.label}</div>
-                          <div className="flex items-center justify-between mt-0.5">
-                            <span className="text-[10px] text-slate-400">{sim.store}</span>
-                            <span className="text-xs font-bold text-emerald-400">{formatBRL(sim.currentPrice)}</span>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Busca Manual por EAN ou Nome */}
-              <form onSubmit={handleManualSearch} className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200/80 space-y-2">
-                <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+              <form onSubmit={handleManualSearch} className="bg-white p-3 sm:p-4 rounded-2xl shadow-sm border border-slate-200/80 space-y-2 self-start">
+                <label htmlFor="product-search" className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                   <Search className="w-3.5 h-3.5 text-emerald-600" />
                   Digitar Código EAN ou Nome do Produto
                 </label>
                 <div className="flex gap-2">
                   <input
+                    id="product-search"
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     placeholder="Ex: Azeite, 7896005800027..."
+                    aria-describedby="product-search-help"
                     className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                   <button
@@ -1103,6 +1208,7 @@ export default function App() {
                     Buscar
                   </button>
                 </div>
+                <p id="product-search-help" className="sr-only">Informe o nome do produto ou seu código EAN e pressione Buscar.</p>
               </form>
 
               {qrCodeResult && scanMode === 'qrcode' && (
@@ -1405,9 +1511,9 @@ export default function App() {
           {/* ABA 2: CARRINHO DE COMPRAS & MODO CAIXA (CHECKOUT)               */}
           {/* ================================================================ */}
           {activeTab === 'cart' && (
-            <div className="space-y-4">
+            <div className="cart-layout space-y-4 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0">
               {/* Toggle Modo Caixa */}
-              <div className="flex items-center justify-between bg-white p-3 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-sm lg:col-span-2">
                 <div>
                   <h2 className="font-bold text-sm text-slate-900">Carrinho em {currentStore}</h2>
                   <p className="text-xs text-slate-500">{cartSummary.totalItems} itens adicionados</p>
@@ -1436,7 +1542,7 @@ export default function App() {
               </div>
 
               {cart.length === 0 ? (
-                <div className="bg-white rounded-3xl p-8 text-center border border-slate-200 space-y-3">
+                <div className="bg-white rounded-3xl p-8 text-center border border-slate-200 space-y-3 lg:col-span-2">
                   <div className="w-14 h-14 bg-slate-100 rounded-full flex items-center justify-center mx-auto text-slate-400">
                     <ShoppingCart className="w-7 h-7" />
                   </div>
@@ -1453,7 +1559,7 @@ export default function App() {
                 </div>
               ) : checkoutMode ? (
                 /* MODO CAIXA DE ALTO CONTRASTE */
-                <div className="bg-slate-950 text-white rounded-3xl p-5 shadow-xl border-2 border-emerald-500 space-y-5">
+                <div className="bg-slate-950 text-white rounded-3xl p-5 shadow-xl border-2 border-emerald-500 space-y-5 lg:col-span-2">
                   <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                     <div>
                       <span className="text-[10px] uppercase tracking-widest text-emerald-400 font-bold">
@@ -1616,7 +1722,7 @@ export default function App() {
           {/* ABA 3: BLOCO DE NOTAS & LISTAS INTELIGENTES (IA)                 */}
           {/* ================================================================ */}
           {activeTab === 'notes' && (
-            <div className="space-y-4">
+            <div className="notes-layout space-y-4 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0">
               {/* Criar Nova Nota */}
               <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm flex gap-2">
                 <input
@@ -1656,7 +1762,7 @@ export default function App() {
 
               {/* Editor Inteligente da Nota Selecionada */}
               {activeNote && (
-                <div className="bg-white rounded-3xl p-4 border border-slate-200 shadow-sm space-y-4">
+                <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-4 lg:col-span-2">
                   <div className="flex items-center justify-between">
                     <h3 className="font-bold text-base text-slate-900">{activeNote.title}</h3>
                     <div className="flex items-center gap-2">
@@ -1925,7 +2031,7 @@ export default function App() {
           {/* ABA 4: HISTÓRICO DE NOTAS FISCAIS                                */}
           {/* ================================================================ */}
           {activeTab === 'history' && (
-            <div className="space-y-4">
+            <div className="history-layout space-y-4 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0">
               {/* Resumo Geral de Economia */}
               <div className="bg-emerald-600 text-white rounded-3xl p-4 shadow-md flex items-center justify-between">
                 <div>
@@ -1953,7 +2059,7 @@ export default function App() {
               </div>
 
               {/* Lista de Notas */}
-              <div className="space-y-3">
+              <div className="space-y-3 lg:col-span-2">
                 {invoices.map((inv) => {
                   const isExpanded = expandedInvoiceId === inv.id;
                   return (
@@ -1963,6 +2069,8 @@ export default function App() {
                     >
                       <button
                         onClick={() => setExpandedInvoiceId(isExpanded ? null : inv.id)}
+                        aria-expanded={isExpanded}
+                        aria-controls={`invoice-${inv.id}`}
                         className="w-full p-4 text-left flex items-center justify-between hover:bg-slate-50/70 transition"
                       >
                         <div>
@@ -1992,7 +2100,7 @@ export default function App() {
                       </button>
 
                       {isExpanded && (
-                        <div className="px-4 pb-4 pt-2 bg-slate-50 border-t border-slate-100 space-y-2">
+                        <div id={`invoice-${inv.id}`} className="px-4 pb-4 pt-2 bg-slate-50 border-t border-slate-100 space-y-2">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                             Itens da Nota Fiscal
                           </p>
@@ -2018,10 +2126,12 @@ export default function App() {
         </main>
 
         {/* BARRA DE NAVEGAÇÃO INFERIOR FIXA */}
-        <nav className="bg-white border-t border-slate-200 px-2 py-2 sticky bottom-0 z-30 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]">
-          <div className="grid grid-cols-4 gap-1">
+        <nav aria-label="Navegação principal" className="bg-white border-t border-slate-200 px-2 sm:px-6 lg:px-8 py-2 sticky bottom-0 z-30 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]">
+          <div className="grid grid-cols-4 gap-1 max-w-2xl lg:max-w-4xl mx-auto">
             <button
+              type="button"
               onClick={() => setActiveTab('scanner')}
+              aria-current={activeTab === 'scanner' ? 'page' : undefined}
               className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${
                 activeTab === 'scanner' ? 'text-emerald-600 bg-emerald-50/80' : 'text-slate-500 hover:text-slate-900'
               }`}
@@ -2031,7 +2141,9 @@ export default function App() {
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('cart')}
+              aria-current={activeTab === 'cart' ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${
                 activeTab === 'cart' ? 'text-emerald-600 bg-emerald-50/80' : 'text-slate-500 hover:text-slate-900'
               }`}
@@ -2048,7 +2160,9 @@ export default function App() {
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('notes')}
+              aria-current={activeTab === 'notes' ? 'page' : undefined}
               className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${
                 activeTab === 'notes' ? 'text-emerald-600 bg-emerald-50/80' : 'text-slate-500 hover:text-slate-900'
               }`}
@@ -2058,7 +2172,9 @@ export default function App() {
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('history')}
+              aria-current={activeTab === 'history' ? 'page' : undefined}
               className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${
                 activeTab === 'history' ? 'text-emerald-600 bg-emerald-50/80' : 'text-slate-500 hover:text-slate-900'
               }`}
