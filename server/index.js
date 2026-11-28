@@ -124,6 +124,14 @@ if (!priceObservationColumns.some((column) => column.name === 'store_id')) {
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_prices_store_product_date ON price_observations(store_id, product_ean, observed_at DESC)');
 
+const userColumns = db.pragma('table_info(users)');
+if (!userColumns.some((column) => column.name === 'privacy_consent')) {
+  db.exec('ALTER TABLE users ADD COLUMN privacy_consent INTEGER NOT NULL DEFAULT 0');
+}
+if (!userColumns.some((column) => column.name === 'consent_at')) {
+  db.exec('ALTER TABLE users ADD COLUMN consent_at TEXT');
+}
+
 const now = () => new Date().toISOString();
 const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
 if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
@@ -172,6 +180,68 @@ function clearSessionCookie(res) {
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
+
+// --- Proteções de API (Item 6) ---
+
+// 1. Security Headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-XSS-Protection', '0');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'");
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+// 2. CSRF / Origin validation for state-changing requests
+app.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    const origin = req.headers.origin;
+    const host = req.headers.host;
+    if (origin && host) {
+      try {
+        const originHost = new URL(origin).host;
+        if (originHost !== host) {
+          return res.status(403).json({ error: 'Requisição bloqueada por política de origem (CSRF).' });
+        }
+      } catch {
+        return res.status(403).json({ error: 'Origem inválida.' });
+      }
+    }
+  }
+  next();
+});
+
+// 3. Rate Limiter (In-memory token bucket / sliding window per IP)
+const rateLimitStore = new Map();
+function rateLimiter({ windowMs = 15 * 60 * 1000, max = 300, message = 'Muitas requisições. Tente novamente mais tarde.' } = {}) {
+  return (req, res, next) => {
+    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+    const nowTime = Date.now();
+    let record = rateLimitStore.get(ip);
+    if (!record || record.resetTime < nowTime) {
+      record = { count: 1, resetTime: nowTime + windowMs };
+      rateLimitStore.set(ip, record);
+    } else {
+      record.count++;
+    }
+    if (record.count > max) {
+      return res.status(429).json({ error: message });
+    }
+    next();
+  };
+}
+
+app.use('/api', rateLimiter({ windowMs: 15 * 60 * 1000, max: 400 }));
+
+const authLimiter = rateLimiter({ windowMs: 15 * 60 * 1000, max: 20, message: 'Muitas tentativas de autenticação. Tente novamente em 15 minutos.' });
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+
+const uploadLimiter = rateLimiter({ windowMs: 15 * 60 * 1000, max: 25, message: 'Muitos uploads realizados. Tente novamente mais tarde.' });
+app.use('/api/scans/nfce/pdf', uploadLimiter);
 
 function requireUser(req, res, next) {
   const cookieHeader = req.headers.cookie || '';
@@ -318,10 +388,64 @@ seed();
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', database: 'sqlite' }));
 
+// --- Observabilidade (Item 9) ---
+let metricsCounter = { requests: 0, errors: 0, startTime: Date.now() };
+
+app.use((req, res, next) => {
+  const start = Date.now();
+  metricsCounter.requests++;
+  res.on('finish', () => {
+    const duration = Date.now() - start;
+    if (req.path !== '/api/health') {
+      console.log(JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: res.statusCode >= 400 ? 'WARN' : 'INFO',
+        method: req.method,
+        url: req.originalUrl,
+        status: res.statusCode,
+        durationMs: duration,
+        ip: req.headers['x-forwarded-for'] || req.socket.remoteAddress
+      }));
+    }
+  });
+  next();
+});
+
+app.get('/api/metrics', requireUser, (_req, res) => {
+  try {
+    const usersCount = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
+    const listsCount = db.prepare('SELECT COUNT(*) AS count FROM shopping_lists').get().count;
+    const productsCount = db.prepare('SELECT COUNT(*) AS count FROM products').get().count;
+    const pricesCount = db.prepare('SELECT COUNT(*) AS count FROM price_observations').get().count;
+    const receiptsCount = db.prepare('SELECT COUNT(*) AS count FROM receipts').get().count;
+    const storesCount = db.prepare('SELECT COUNT(*) AS count FROM stores').get().count;
+
+    res.json({
+      uptimeSeconds: Math.round(process.uptime()),
+      memoryUsage: process.memoryUsage(),
+      counters: metricsCounter,
+      database: {
+        users: usersCount,
+        lists: listsCount,
+        products: productsCount,
+        priceObservations: pricesCount,
+        receipts: receiptsCount,
+        stores: storesCount
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Erro ao coletar métricas.' });
+  }
+});
+
 app.post('/api/auth/register', (req, res, next) => {
   try {
     const email = normalizeEmail(req.body.email);
     const password = String(req.body.password || '');
+    const privacyConsent = Boolean(req.body.privacyConsent);
+    if (!privacyConsent) {
+      return res.status(400).json({ error: 'Você deve aceitar a Política de Privacidade e os Termos LGPD para se cadastrar.' });
+    }
     if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 254) {
       return res.status(400).json({ error: 'Informe um e-mail válido.' });
     }
@@ -331,8 +455,9 @@ app.post('/api/auth/register', (req, res, next) => {
     const id = randomUUID();
     const salt = randomBytes(16).toString('hex');
     const hash = scryptSync(password, salt, 64).toString('hex');
-    db.prepare('INSERT INTO users(id, email, password_hash, created_at) VALUES (?, ?, ?, ?)')
-      .run(id, email, `${salt}:${hash}`, now());
+    const timestamp = now();
+    db.prepare('INSERT INTO users(id, email, password_hash, created_at, privacy_consent, consent_at) VALUES (?, ?, ?, ?, 1, ?)')
+      .run(id, email, `${salt}:${hash}`, timestamp, timestamp);
     setSessionCookie(res, id);
     res.status(201).json({ user: { id, email } });
   } catch (error) {
@@ -403,6 +528,10 @@ app.delete('/api/account/records', requireUser, (req, res) => {
 });
 
 app.post('/api/lists', requireUser, (req, res) => {
+  const userListsCount = db.prepare('SELECT COUNT(*) AS count FROM shopping_lists WHERE user_id = ?').get(req.user.id).count;
+  if (userListsCount >= 50) {
+    return res.status(400).json({ error: 'Limite máximo de 50 listas de compras por usuário atingido.' });
+  }
   const title = String(req.body.title || '').trim().slice(0, 100) || 'Nova lista';
   const id = randomUUID();
   const timestamp = now();
@@ -704,14 +833,26 @@ app.get('/api/products/:ean/prices', requireUser, (req, res) => {
   });
 });
 
-app.use((error, _req, res, _next) => {
-  console.error(error);
+app.use((error, req, res, _next) => {
+  metricsCounter.errors++;
+  console.error(JSON.stringify({
+    timestamp: new Date().toISOString(),
+    level: 'ERROR',
+    message: error.message,
+    stack: error.stack,
+    url: req.originalUrl,
+    method: req.method
+  }));
   res.status(500).json({ error: 'Erro interno do servidor.' });
 });
 
-const port = Number(process.env.PORT || 3001);
-const host = process.env.HOST || '127.0.0.1';
-app.listen(port, host, () => {
-  console.log(`SmartCart API disponível em http://${host}:${port}`);
-  console.log(`SQLite: ${databasePath}`);
-});
+export { app, db };
+
+if (process.env.NODE_ENV !== 'test') {
+  const port = Number(process.env.PORT || 3001);
+  const host = process.env.HOST || '127.0.0.1';
+  app.listen(port, host, () => {
+    console.log(`SmartCart API disponível em http://${host}:${port}`);
+    console.log(`SQLite: ${databasePath}`);
+  });
+}

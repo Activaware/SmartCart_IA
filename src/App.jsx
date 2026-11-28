@@ -32,6 +32,8 @@ export default function App() {
   const [authMode, setAuthMode] = useState('login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
+  const [privacyConsent, setPrivacyConsent] = useState(false);
+  const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
   const [authError, setAuthError] = useState('');
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
 
@@ -155,16 +157,22 @@ export default function App() {
 
   const handleAuthSubmit = async (event) => {
     event.preventDefault();
+    if (authMode === 'register' && !privacyConsent) {
+      setAuthError('Você deve aceitar a Política de Privacidade e os Termos LGPD para criar uma conta.');
+      return;
+    }
     setAuthError('');
     setIsSubmittingAuth(true);
     try {
       const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const { user: authenticatedUser } = await api.post(endpoint, {
         email: authEmail,
-        password: authPassword
+        password: authPassword,
+        privacyConsent: authMode === 'register' ? privacyConsent : true
       });
       await loadUserData(authenticatedUser);
       setAuthPassword('');
+      setPrivacyConsent(false);
     } catch (error) {
       setAuthError(error.message);
     } finally {
@@ -895,6 +903,30 @@ export default function App() {
               />
             </label>
 
+            {authMode === 'register' && (
+              <div className="flex items-start gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="privacyConsent"
+                  required
+                  checked={privacyConsent}
+                  onChange={(e) => setPrivacyConsent(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <label htmlFor="privacyConsent" className="text-xs text-slate-600 leading-relaxed">
+                  Li e concordo com a{' '}
+                  <button
+                    type="button"
+                    onClick={() => setIsPrivacyModalOpen(true)}
+                    className="text-emerald-700 font-semibold underline hover:text-emerald-800"
+                  >
+                    Política de Privacidade e Termos LGPD
+                  </button>
+                  .
+                </label>
+              </div>
+            )}
+
             {authError && (
               <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-100 rounded-xl p-3">
                 {authError}
@@ -921,6 +953,55 @@ export default function App() {
             {authMode === 'register' ? 'Já tenho uma conta' : 'Criar uma nova conta'}
           </button>
         </section>
+
+        {isPrivacyModalOpen && (
+          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-lg text-slate-900">Política de Privacidade e LGPD</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsPrivacyModalOpen(false)}
+                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
+                <p>
+                  O <strong>SmartCart IA</strong> está comprometido com a proteção da sua privacidade e o rigoroso cumprimento da Lei Geral de Proteção de Dados (LGPD - Lei nº 13.709/2018).
+                </p>
+                <h4 className="font-semibold text-slate-800 pt-1">1. Dados Coletados e Finalidade</h4>
+                <p>
+                  Coletamos seu e-mail (para autenticação), listas de compras, recibos/notas fiscais (NFC-e) e, opcionalmente, sua geolocalização ao registrar preços para geolocalizar filiais e permitir comparações precisas em um raio de até 300m.
+                </p>
+                <h4 className="font-semibold text-slate-800 pt-1">2. Compartilhamento Anônimo de Preços</h4>
+                <p>
+                  Os preços e produtos observados (via scanner de código de barras, NFC-e ou checkout) alimentam o histórico coletivo de comparação de preços para beneficiar toda a comunidade. <strong>Nenhum dado pessoal ou identificador de usuário</strong> é retornado ou associado publicamente às observações de preços.
+                </p>
+                <h4 className="font-semibold text-slate-800 pt-1">3. Prazo de Retenção</h4>
+                <p>
+                  Seus dados são armazenados de forma segura enquanto sua conta estiver ativa. Você tem o direito de solicitar a exclusão permanente de todos os seus registros a qualquer momento através da opção "Apagar meus registros" nas configurações da conta ou encerrando seu cadastro.
+                </p>
+                <h4 className="font-semibold text-slate-800 pt-1">4. Canal de Exclusão e Suporte</h4>
+                <p>
+                  Para exercer seus direitos de acesso, retificação ou exclusão de dados conforme a LGPD, entre em contato através do e-mail de suporte <a href="mailto:tecnoactivaware@gmail.com" className="text-emerald-700 font-semibold underline">tecnoactivaware@gmail.com</a> ou escaneie o QR Code de suporte abaixo:
+                </p>
+                <div className="flex flex-col items-center justify-center pt-2 pb-1">
+                  <img src="/qrcode_support.png" alt="QR Code de Suporte" className="w-32 h-32 object-contain rounded-xl border border-slate-200 bg-white p-1 shadow-sm" />
+                  <span className="text-xs font-medium text-slate-600 mt-1.5 font-mono">tecnoactivaware@gmail.com</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPrivacyModalOpen(false)}
+                className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-xl transition"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        )}
       </main>
     );
   }
@@ -2050,12 +2131,20 @@ export default function App() {
                   <h2 className="font-bold text-sm text-slate-800">Notas Fiscais Salvas ({invoices.length})</h2>
                   <span className="text-[11px] text-slate-400">Alimentam a IA</span>
                 </div>
-                <button
-                  onClick={handleClearAccountRecords}
-                  className="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 text-rose-700 bg-rose-50 hover:bg-rose-100 transition"
-                >
-                  <Trash2 className="w-4 h-4" /> Limpar meus registros
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setIsPrivacyModalOpen(true)}
+                    className="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition"
+                  >
+                    <Info className="w-4 h-4" /> Privacidade e LGPD
+                  </button>
+                  <button
+                    onClick={handleClearAccountRecords}
+                    className="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 text-rose-700 bg-rose-50 hover:bg-rose-100 transition"
+                  >
+                    <Trash2 className="w-4 h-4" /> Limpar meus registros
+                  </button>
+                </div>
               </div>
 
               {/* Lista de Notas */}
@@ -2184,6 +2273,55 @@ export default function App() {
             </button>
           </div>
         </nav>
+
+        {isPrivacyModalOpen && (
+          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-lg text-slate-900">Política de Privacidade e LGPD</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsPrivacyModalOpen(false)}
+                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
+                <p>
+                  O <strong>SmartCart IA</strong> está comprometido com a proteção da sua privacidade e o rigoroso cumprimento da Lei Geral de Proteção de Dados (LGPD - Lei nº 13.709/2018).
+                </p>
+                <h4 className="font-semibold text-slate-800 pt-1">1. Dados Coletados e Finalidade</h4>
+                <p>
+                  Coletamos seu e-mail (para autenticação), listas de compras, recibos/notas fiscais (NFC-e) e, opcionalmente, sua geolocalização ao registrar preços para geolocalizar filiais e permitir comparações precisas em um raio de até 300m.
+                </p>
+                <h4 className="font-semibold text-slate-800 pt-1">2. Compartilhamento Anônimo de Preços</h4>
+                <p>
+                  Os preços e produtos observados (via scanner de código de barras, NFC-e ou checkout) alimentam o histórico coletivo de comparação de preços para beneficiar toda a comunidade. <strong>Nenhum dado pessoal ou identificador de usuário</strong> é retornado ou associado publicamente às observações de preços.
+                </p>
+                <h4 className="font-semibold text-slate-800 pt-1">3. Prazo de Retenção</h4>
+                <p>
+                  Seus dados são armazenados de forma segura enquanto sua conta estiver ativa. Você tem o direito de solicitar a exclusão permanente de todos os seus registros a qualquer momento através da opção "Apagar meus registros" nas configurações da conta ou encerrando seu cadastro.
+                </p>
+                <h4 className="font-semibold text-slate-800 pt-1">4. Canal de Exclusão e Suporte</h4>
+                <p>
+                  Para exercer seus direitos de acesso, retificação ou exclusão de dados conforme a LGPD, entre em contato através do e-mail de suporte <a href="mailto:tecnoactivaware@gmail.com" className="text-emerald-700 font-semibold underline">tecnoactivaware@gmail.com</a> ou escaneie o QR Code de suporte abaixo:
+                </p>
+                <div className="flex flex-col items-center justify-center pt-2 pb-1">
+                  <img src="/qrcode_support.png" alt="QR Code de Suporte" className="w-32 h-32 object-contain rounded-xl border border-slate-200 bg-white p-1 shadow-sm" />
+                  <span className="text-xs font-medium text-slate-600 mt-1.5 font-mono">tecnoactivaware@gmail.com</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPrivacyModalOpen(false)}
+                className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-xl transition"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

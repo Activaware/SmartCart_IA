@@ -1,0 +1,17 @@
+{
+  "name": "SmartCart",
+  "short_name": "SmartCart",
+  "description": "Compare preços e economize nas suas compras de supermercado",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/qrcode_support.png",
+      "sizes": "192x192 512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
