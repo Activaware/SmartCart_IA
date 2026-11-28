@@ -2,3 +2,9 @@
 /Prioridades para Publicação*
 *.docx
 *.pdf
+
+# Dependências, builds e dados locais
+node_modules/
+dist/
+server/__pycache__/
+server/data/
