@@ -8,3 +8,5 @@ node_modules/
 dist/
 server/__pycache__/
 server/data/
+.env
+app.prod.yaml
