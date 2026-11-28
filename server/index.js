@@ -1,8 +1,8 @@
 import express from 'express';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -990,6 +990,14 @@ app.get('/api/products/:ean/prices', requireUser, async (req, res) => {
   });
 });
 
+const distDir = resolve(here, '..', 'dist');
+if (existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get(/^(?!\/api).*/, (_req, res) => {
+    res.sendFile(join(distDir, 'index.html'));
+  });
+}
+
 app.use((error, req, res, _next) => {
   metricsCounter.errors++;
   console.error(JSON.stringify({
@@ -1007,7 +1015,7 @@ export { app, db };
 
 if (process.env.NODE_ENV !== 'test') {
   const port = Number(process.env.PORT || 3001);
-  const host = process.env.HOST || '127.0.0.1';
+  const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
   app.listen(port, host, () => {
     console.log(`SmartCart API disponível em http://${host}:${port}`);
   });
