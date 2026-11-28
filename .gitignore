@@ -1,8 +1,4 @@
-node_modules/
-dist/
-.vite/
-server/data/
-.env
-__pycache__/
-*.py[cod]
-/Consulta\ Resumida\ NFC-e\ -\ Secretaria\ da\ Fazenda\ -\ Governo\ do\ Estado\ de\ São\ Paulo.pdf
+# Documentação interna de orientação (não versionar)
+/Prioridades para Publicação*
+*.docx
+*.pdf
