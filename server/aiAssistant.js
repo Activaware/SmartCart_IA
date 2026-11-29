@@ -6,21 +6,7 @@ export async function interpretShoppingPrompt(promptText) {
     throw new Error('Informe o texto ou pedido de compras.');
   }
 
-  if (apiKey) {
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.2
-            },
-            contents: [{
-              parts: [{
-                text: `Você é o assistente de IA do SmartCart IA, um aplicativo de comparação de preços e gestão de listas de compras no Brasil.
+  const promptInstruction = `Você é o assistente de IA do SmartCart IA, um aplicativo de comparação de preços e gestão de listas de compras no Brasil.
 O usuário enviou o seguinte pedido/prompt para criar uma lista de compras: "${prompt}"
 
 Retorne APENAS um objeto JSON válido com esta estrutura exata:
@@ -32,16 +18,37 @@ Retorne APENAS um objeto JSON válido com esta estrutura exata:
 }
 
 Regras:
-1. Se o pedido for "compras do mês" ou "cesta básica", liste os produtos essenciais de uma cesta básica brasileira (arroz 5kg, feijão 1kg, óleo de soja, açúcar, café, macarrão, sal, farinha, leite, molho de tomate, etc.) com quantidades e preços estimados realistas em reais.
+1. Se o pedido for "compras do mês", "compra semanal" ou "cesta básica", liste os produtos essenciais adequados ao período e número de pessoas informados (arroz, feijão, óleo de soja, açúcar, café, macarrão, sal, farinha, leite, molho de tomate, etc.) com quantidades proporcionais e preços estimados realistas em reais.
 2. Se o pedido for "churrasco para X" ou similar, dimensione carnes, linguiça, bebidas, pão de alho, carvão e sal grosso para a quantidade de pessoas informada.
-3. Se for uma receita (ex: "bolo de cenoura") ou itens avulsos (ex: "maçã e banana"), extraia todos os ingredientes ou produtos com quantidades e preços unitários estimados.`
-              }]
-            }]
-          })
-        }
-      );
+3. Se for uma receita (ex: "bolo de chocolate", "bolo de cenoura") ou itens avulsos, extraia todos os ingredientes ou produtos com quantidades e preços unitários estimados.`;
 
-      if (response.ok) {
+  if (apiKey) {
+    const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+    for (const model of models) {
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.2
+              },
+              contents: [{
+                parts: [{ text: promptInstruction }]
+              }]
+            })
+          }
+        );
+
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => '');
+          console.error(`Gemini (${model}) respondeu HTTP ${response.status}: ${errBody.slice(0, 200)}`);
+          continue;
+        }
+
         const data = await response.json();
         const textResponse = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (textResponse) {
@@ -50,23 +57,23 @@ Regras:
           if (parsed && parsed.title && Array.isArray(parsed.items) && parsed.items.length > 0) {
             return {
               title: String(parsed.title),
-              items: parsed.items.map((item) => ({
-                name: String(item.name || '').trim(),
-                qty: Math.max(1, Number.parseInt(item.qty, 10) || 1),
-                estPrice: Math.max(0, Number(item.estPrice) || 10.0)
-              })).filter((item) => item.name)
+              items: parsed.items
+                .map((item) => ({
+                  name: String(item.name || '').trim(),
+                  qty: Math.max(1, Number.parseInt(item.qty, 10) || 1),
+                  estPrice: Math.max(0, Number(item.estPrice) || 10.0)
+                }))
+                .filter((item) => item.name)
             };
           }
         }
-      } else {
-        console.error(`Gemini API respondeu HTTP ${response.status}, usando fallback heurístico.`);
+      } catch (err) {
+        console.error(`Erro na chamada do Gemini (${model}):`, err.message);
       }
-    } catch (err) {
-      console.error('Erro na chamada da API do Gemini, usando fallback heurístico:', err.message);
     }
   }
 
-  // Fallback Inteligente Local caso não haja chave do Gemini ou ocorra erro/rate-limit
+  // Fallback Inteligente Local caso não haja chave ou ocorra erro/rate-limit
   const lower = prompt.toLowerCase();
 
   if (lower.includes('churrasco')) {
@@ -117,7 +124,6 @@ Regras:
     };
   }
 
-  // Separa itens avulsos por vírgula, quebra de linha ou " e "
   const parts = prompt
     .split(/[\n,;]+|\s+e\s+/i)
     .map((part) => part.trim())
@@ -137,3 +143,4 @@ Regras:
     ]
   };
 }
+EOF
