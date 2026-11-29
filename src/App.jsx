@@ -678,102 +678,90 @@ export default function App() {
     }
   };
 
-  const handleExtractItemsWithAI = () => {
+  const handleExtractItemsWithAI = async () => {
     if (!noteTextInput.trim() || !activeNote) return;
 
     setIsExtractingAI(true);
-    setTimeout(async () => {
-      const text = noteTextInput.toLowerCase();
-
-      // Regras inteligentes + matching com base de dados
+    try {
+      const text = noteTextInput.trim();
+      const lower = text.toLowerCase();
       const extracted = [];
+
       const addMatched = (name, qty, defaultEst) => {
-        const dbMatch = productsDB.find((p) => p.name.toLowerCase().includes(name.toLowerCase().split(' ')[0]));
-        const minHist = dbMatch && dbMatch.history.length > 0
-          ? Math.min(...dbMatch.history.map((h) => h.price))
-          : defaultEst;
+        const cleanName = String(name || "").trim();
+        if (!cleanName) return;
+        const firstToken = cleanName.toLowerCase().split(/\s+/)[0];
+        const dbMatch = productsDB.find((p) =>
+          p.name.toLowerCase().includes(firstToken)
+        );
+        const minHist =
+          dbMatch && Array.isArray(dbMatch.history) && dbMatch.history.length > 0
+            ? Math.min(...dbMatch.history.map((h) => h.price))
+            : defaultEst;
+
         extracted.push({
-          id: `ext-${Date.now()}-${Math.random()}`,
-          name: dbMatch ? dbMatch.name : name,
+          id: `ext-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: dbMatch ? dbMatch.name : cleanName,
           ean: dbMatch?.ean,
-          qty,
-          estPrice: minHist,
+          qty: Math.max(1, Number.parseInt(qty, 10) || 1),
+          estPrice: Number.isFinite(Number(minHist)) ? Number(minHist) : 10,
           checked: false
         });
       };
 
-      // Reconhecimento semântico de receitas e termos comuns
-      if (text.includes('bolo de cenoura')) {
-        addMatched('Cenoura Fresca 500g', 1, 3.99);
-        addMatched('Farinha de Trigo 1kg', 1, 5.49);
-        addMatched('Ovos Brancos 12 un', 1, 9.90);
-        addMatched('Óleo de Soja 900ml', 1, 6.79);
-        addMatched('Achocolatado Nescau 370g', 1, 8.49);
-      }
-      if (text.includes('churrasco')) {
-        addMatched('Contra Filé Bovino 1kg', 2, 42.90);
-        addMatched('Linguiça Toscana 1kg', 1, 19.90);
-        addMatched('Carvão Vegetal 3kg', 1, 14.50);
-        addMatched('Cerveja Heineken Long Neck 330ml', 12, 5.49);
-      }
-      if (text.includes('café') || text.includes('cafe')) {
-        addMatched('Café Torrado e Moído Pilão 500g', 1, 16.90);
-      }
-      if (text.includes('leite')) {
-        const qtyMatch = text.match(/(\d+)\s*(caixas?\s*de\s*)?leite/);
-        addMatched('Leite Integral Italac 1L', qtyMatch ? parseInt(qtyMatch[1], 10) : 2, 4.39);
-      }
-      if (text.includes('arroz')) {
-        addMatched('Arroz Branco Tipo 1 Camil 5kg', 1, 25.90);
-      }
-      if (text.includes('feijão') || text.includes('feijao')) {
-        addMatched('Feijão Carioca Camil 1kg', 1, 6.89);
-      }
-      if (text.includes('azeite')) {
-        addMatched('Azeite Extra Virgem Gallo 500ml', 1, 38.90);
-      }
-      if (text.includes('pão') || text.includes('pao')) {
-        addMatched('Pão de Forma Tradicional Wickbold 450g', 1, 7.49);
-      }
-      if (text.includes('nescau') || text.includes('achocolatado')) {
-        if (!extracted.some((e) => e.name.includes('Nescau'))) {
-          addMatched('Achocolatado Nescau 370g', 1, 8.49);
-        }
-      }
-
       try {
-        const aiResult = await api.post('/api/ai/parse-prompt', { prompt: text });
+        const aiResult = await api.post("/api/ai/parse-prompt", { prompt: text });
         if (Array.isArray(aiResult?.items) && aiResult.items.length > 0) {
           for (const item of aiResult.items) {
             addMatched(item.name, item.qty ?? 1, item.estPrice ?? 10);
           }
         }
       } catch {
-        // Falha na API ou sem chave Gemini: usa fallback local abaixo
+        // Fallback local caso a API falhe
       }
 
       if (extracted.length === 0) {
-        const parts = noteTextInput
-          .split(/,|\n| e /)
-          .map((s) => s.trim())
-          .filter((s) => s.length > 2);
-        parts.forEach((part) => {
-          const formattedName = part.charAt(0).toUpperCase() + part.slice(1);
-          addMatched(formattedName, 1, 9.90);
-        });
+        if (lower.includes("bolo de cenoura")) {
+          addMatched("Cenoura Fresca 500g", 1, 3.99);
+          addMatched("Farinha de Trigo 1kg", 1, 5.49);
+          addMatched("Ovos Brancos 12 un", 1, 9.90);
+          addMatched("Óleo de Soja 900ml", 1, 6.79);
+          addMatched("Achocolatado Nescau 370g", 1, 8.49);
+        }
+        if (lower.includes("churrasco")) {
+          const peopleMatch = lower.match(/\d+/);
+          const count = peopleMatch ? Math.max(1, parseInt(peopleMatch[0], 10)) : 5;
+          addMatched("Contra Filé Bovino 1kg", Math.max(1, Math.ceil(count * 0.4)), 42.90);
+          addMatched("Linguiça Toscana 1kg", Math.max(1, Math.ceil(count * 0.25)), 19.90);
+          addMatched("Carvão Vegetal 3kg", Math.max(1, Math.ceil(count / 5)), 14.50);
+          addMatched("Cerveja Heineken Long Neck 330ml", Math.max(6, count * 2), 5.49);
+        }
+        if (lower.includes("cesta") || lower.includes("mês") || lower.includes("mes") || lower.includes("compras")) {
+          addMatched("Arroz Branco Tipo 1 Camil 5kg", 2, 25.90);
+          addMatched("Feijão Carioca Camil 1kg", 2, 6.89);
+          addMatched("Óleo de Soja 900ml", 2, 6.79);
+          addMatched("Açúcar Cristal 5kg", 1, 18.00);
+          addMatched("Café Torrado e Moído Pilão 500g", 2, 16.90);
+          addMatched("Macarrão Espaguete 500g", 3, 4.80);
+          addMatched("Leite Integral Italac 1L", 6, 4.39);
+        }
+        if (extracted.length === 0) {
+          const parts = text.split(/,|\n| e /).map((s) => s.trim()).filter((s) => s.length > 2);
+          parts.forEach((part) => {
+            addMatched(part.charAt(0).toUpperCase() + part.slice(1), 1, 9.90);
+          });
+        }
       }
 
-      try {
-        await api.patch(`/api/lists/${activeNote.id}`, { rawText: noteTextInput });
-        const { lists } = await api.post(`/api/lists/${activeNote.id}/items/bulk`, { items: extracted });
-        setNotes(lists);
-        setIsExtractingAI(false);
-        showToast(`Itens salvos na lista (${extracted.length} reconhecidos).`);
-      } catch (error) {
-        setIsExtractingAI(false);
-        showToast(error.message, 'error');
-      }
-    }, 650);
+      await api.patch(`/api/lists/${activeNote.id}`, { rawText: noteTextInput });
+      const { lists } = await api.post(`/api/lists/${activeNote.id}/items/bulk`, { items: extracted });
+      setNotes(lists);
+      showToast(`Itens salvos na lista (${extracted.length} reconhecidos).`);
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      setIsExtractingAI(false);
+    }
   };
 
   const toggleNoteItem = async (itemId) => {
