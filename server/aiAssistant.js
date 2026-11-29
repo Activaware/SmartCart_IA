@@ -23,26 +23,27 @@ Regras:
 3. Se for uma receita (ex: "bolo de chocolate", "bolo de cenoura") ou itens avulsos, extraia todos os ingredientes ou produtos com quantidades e preços unitários estimados.`;
 
   if (apiKey) {
-    const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
+    const models = ['gemini-3.5-flash-lite', 'gemini-flash-latest','gemini-3\.8-flash'];
     for (const model of models) {
       try {
 				const response = await fetch(
-		  `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-		  {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			signal: AbortSignal.timeout(12000),
-			body: JSON.stringify({
-			  generationConfig: {
-				responseMimeType: 'application/json',
-				temperature: 0.2
-			  },
-			  contents: [{
-				parts: [{ text: promptInstruction }]
-			  }]
-			})
-		  }
-		);
+				  `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+				  {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					signal: AbortSignal.timeout(12000),
+					body: JSON.stringify({
+					  generationConfig: {
+						responseMimeType: 'application/json',
+						temperature: 0.2,
+						thinkingConfig: { thinkingBudget: 0 }
+					  },
+					  contents: [{
+						parts: [{ text: promptInstruction }]
+					  }]
+					})
+				  }
+				);
 
         if (!response.ok) {
           const errBody = await response.text().catch(() => '');
