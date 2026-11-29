@@ -23,7 +23,7 @@ Regras:
 3. Se for uma receita (ex: "bolo de chocolate", "bolo de cenoura") ou itens avulsos, extraia todos os ingredientes ou produtos com quantidades e preços unitários estimados.`;
 
   if (apiKey) {
-    const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
+    const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest'];
     for (const model of models) {
       try {
         const response = await fetch(
@@ -31,7 +31,7 @@ Regras:
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(12000),
+            signal: AbortSignal.timeout(22000),
             body: JSON.stringify({
               generationConfig: {
                 responseMimeType: 'application/json',
