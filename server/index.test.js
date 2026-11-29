@@ -169,3 +169,17 @@ test('Metrics endpoint returns operational counters and database stats', async (
   assert.ok(data.database);
   assert.ok(typeof data.database.users === 'number');
 });
+
+test('AI Assistant endpoint interprets shopping prompts successfully', async () => {
+  const res = await fetch(`${baseUrl}/api/ai/parse-prompt`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', cookie: cookieHeader, 'Host': server.address().address + ':' + server.address().port, 'Origin': `http://${server.address().address}:${server.address().port}` },
+    body: JSON.stringify({ prompt: 'churrasco para 5' })
+  });
+  assert.strictEqual(res.status, 200);
+  const data = await res.json();
+  assert.ok(data.title);
+  assert.ok(Array.isArray(data.items));
+  assert.ok(data.items.length > 0);
+});
+

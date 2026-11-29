@@ -1,3 +1,4 @@
+import { interpretShoppingPrompt } from './aiAssistant.js';
 import express from 'express';
 import { existsSync, mkdirSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -894,6 +895,20 @@ app.post('/api/receipts/checkout', requireUser, async (req, res) => {
   } catch (error) {
     if (isUniqueViolation(error)) return res.status(409).json({ error: 'Esta compra já foi salva.' });
     res.status(error.status || 400).json({ error: error.message });
+  }
+});
+
+app.post('/api/ai/parse-prompt', requireUser, async (req, res) => {
+  try {
+    const prompt = String(req.body?.prompt || '').trim();
+    if (!prompt) {
+      return res.status(400).json({ error: 'Informe o prompt de compras.' });
+    }
+    const result = await interpretShoppingPrompt(prompt);
+    return res.json(result);
+  } catch (err) {
+    console.error('Erro ao interpretar prompt com IA:', err);
+    return res.status(500).json({ error: 'Falha ao processar assistente de IA.' });
   }
 });
 

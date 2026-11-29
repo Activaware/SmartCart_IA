@@ -741,7 +741,17 @@ export default function App() {
         }
       }
 
-      // Caso o usuário escreva itens separados por vírgula que não bateram nas palavras-chave
+      try {
+        const aiResult = await api.post('/api/ai/parse-prompt', { prompt: text });
+        if (Array.isArray(aiResult?.items) && aiResult.items.length > 0) {
+          for (const item of aiResult.items) {
+            addMatched(item.name, item.qty ?? 1, item.estPrice ?? 10);
+          }
+        }
+      } catch {
+        // Falha na API ou sem chave Gemini: usa fallback local abaixo
+      }
+
       if (extracted.length === 0) {
         const parts = noteTextInput
           .split(/,|\n| e /)
